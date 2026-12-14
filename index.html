@@ -59,7 +59,7 @@ const TURN = .035;          // its largest tilt, radians
 const REST_AFTER = 180;     // milliseconds without movement until the cursor is at rest
 const PUSH_TIME = 120;      // milliseconds to push a clicked hexagon out
 const GRAVITY = 3000;       // then it drops, CSS pixels per second squared
-const FOCAL = 160;          // perspective of the tipped hexagon: smaller is stronger
+const FOCAL = 320;          // perspective of the tipped hexagon: smaller is stronger
 const SEAM = "#e9eff5";
 const BEHIND = "#bcc4d0";   // what the fallen hexagons uncover
 
@@ -202,13 +202,13 @@ function stamp(image, size, x, y, turn = 0) {
 function drawFalling(cell, elapsed) {
   const push = Math.min(elapsed / PUSH_TIME, 1);
   const flight = Math.max(elapsed - PUSH_TIME, 0) / 1000;   // seconds in the air
-  // Pushed back, it shrinks, and goes on shrinking as it falls farther away.
-  const size = Math.max((1 - .18 * push) / (1 + 2 * flight), .45);
-  const y = cell.y + GRAVITY * flight * flight / 2 * size;
+  // Only slightly smaller: the darkening is what shows that it goes away.
+  const size = Math.max((1 - .06 * push) / (1 + .25 * flight), .85);
+  const y = cell.y + GRAVITY * flight * flight / 2;
   if (y - RADIUS > innerHeight) {
     return false;
   }
-  const tilt = Math.min(.5 * push + 1.5 * flight, .8);
+  const tilt = Math.min(.25 * push + .6 * flight, .4);
   const spin = (cell.sprite - 1.5) * .9;    // radians a second, not the same for all
 
   // Where a row of the flat hexagon, y pixels below its centre, is now seen.
@@ -233,7 +233,7 @@ function drawFalling(cell, elapsed) {
   }
   // Darker the deeper it is: darken what was just drawn, and only that.
   paper.globalCompositeOperation = "source-atop";
-  paper.fillStyle = `rgba(51,70,95,${.6 * (1 - size) + .1 * tilt})`;
+  paper.fillStyle = `rgba(51,70,95,${Math.min(.15 * push + .9 * flight, .38)})`;
   paper.fillRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
   // Next to the logo it starts as faded as it stood and clears as it comes out.
   paper.fillStyle = `rgba(244,248,251,${cell.veil * (1 - push)})`;
