@@ -4,19 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>renha lab</title>
-<meta name="theme-color" content="#05080f">
+<meta name="theme-color" content="#f4f8fb">
 <link rel="icon" type="image/png" href="favicon.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
-html, body { margin: 0; height: 100%; overflow: hidden; background: #05080f; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f8fb; color-scheme: light; }
 /* A finger dragged over the page moves the light instead of scrolling. */
 body { touch-action: none; user-select: none; -webkit-user-select: none; }
 canvas, .shade, main { position: fixed; inset: 0; }
 canvas { width: 100%; height: 100%; display: block; }
 .shade, main { pointer-events: none; }
-.shade { background: radial-gradient(ellipse 34% 46% at 50% 50%, rgba(5,8,15,.82) 0, rgba(5,8,15,.55) 55%, rgba(5,8,15,0) 100%); }
+.shade { background: radial-gradient(ellipse 34% 46% at 50% 50%, rgba(244,248,251,.92) 0, rgba(244,248,251,.66) 55%, rgba(244,248,251,0) 100%); }
 main { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; }
-.logo { width: min(280px, 58vw, 38vh); height: auto; filter: drop-shadow(0 0 36px rgba(20,150,220,.35)); }
+.logo { width: min(280px, 58vw, 38vh); height: auto; filter: drop-shadow(0 10px 26px rgba(20,60,110,.14)); }
 h1 { margin: 0; width: min(400px, 78vw); }
 h1 svg { display: block; width: 100%; height: auto; }
 </style>
@@ -30,11 +30,11 @@ h1 svg { display: block; width: 100%; height: auto; }
     <svg viewBox="0 20 720 200" role="img" aria-label="renha lab" fill="none" stroke-linecap="round" stroke-linejoin="round">
       <defs>
         <linearGradient id="lab" gradientUnits="userSpaceOnUse" x1="0" y1="200" x2="296" y2="40">
-          <stop offset="0" stop-color="#1c86ff"/>
-          <stop offset="1" stop-color="#09d6b1"/>
+          <stop offset="0" stop-color="#0a6cff"/>
+          <stop offset="1" stop-color="#08ad91"/>
         </linearGradient>
       </defs>
-      <g stroke="#eef5fb" stroke-width="18">
+      <g stroke="#142c4e" stroke-width="18">
         <path d="M10 200V100M10 140C10 115 30 100 56 101"/>
         <path d="M86 150H186A50 50 0 1 0 174.3 182.1"/>
         <path d="M224 100V200M224 145A42 45 0 0 1 308 145V200"/>
@@ -95,24 +95,17 @@ function sprite(top) {
 
   const body = context.createLinearGradient(-r * .7, -r, r * .7, r);
   body.addColorStop(0, top);
-  body.addColorStop(.5, "#0a101b");
-  body.addColorStop(1, "#05080e");
+  body.addColorStop(1, "#f1f6fa");
   trace(context, r, [0, 1, 2, 3, 4, 5]);
   context.closePath();
   context.fillStyle = body;
   context.fill();
 
-  const gloss = context.createLinearGradient(0, -r, 0, 0);
-  gloss.addColorStop(0, "rgba(170,205,255,.13)");
-  gloss.addColorStop(1, "rgba(170,205,255,0)");
-  context.fillStyle = gloss;
-  context.fill();
-
   context.lineWidth = 1;
-  context.strokeStyle = "rgba(150,195,240,.26)";
+  context.strokeStyle = "rgba(255,255,255,.95)";
   trace(context, r - .5, [4, 5, 0, 1]);
   context.stroke();
-  context.strokeStyle = "rgba(0,0,0,.65)";
+  context.strokeStyle = "rgba(30,70,120,.06)";
   trace(context, r - .5, [1, 2, 3, 4]);
   context.stroke();
   return picture;
@@ -122,7 +115,7 @@ function build() {
   dpr = Math.min(devicePixelRatio || 1, 2);
   canvas.width = Math.round(innerWidth * dpr);
   canvas.height = Math.round(innerHeight * dpr);
-  sprites = ["#1c283c", "#172132", "#141c2b", "#202d44"].map(sprite);
+  sprites = ["#ffffff", "#fcfdfe", "#f9fbfd", "#fdfeff"].map(sprite);
 
   cells = [];
   const stepX = Math.sqrt(3) * RADIUS;
@@ -163,7 +156,7 @@ function frame(milliseconds) {
   }
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = "#020409";
+  ctx.fillStyle = "#e9eff5";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   const hovered = cellUnder(pointer.x, pointer.y);
