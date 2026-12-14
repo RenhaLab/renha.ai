@@ -9,7 +9,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <style>
 html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f8fb; color-scheme: light; }
-/* A finger dragged over the page moves the light instead of scrolling. */
+/* A finger dragged over the page must not scroll it. */
 body { touch-action: none; user-select: none; -webkit-user-select: none; }
 canvas, main { position: fixed; inset: 0; }
 canvas { width: 100%; height: 100%; display: block; cursor: pointer; }
@@ -57,8 +57,9 @@ const SHADOW_SPRITE = RADIUS * 2 + 48;
 const SHAKE = 1.4;          // largest shift of the trembling hexagon
 const TURN = .035;          // its largest tilt, radians
 const REST_AFTER = 180;     // milliseconds without movement until the cursor is at rest
-const FALL_TIME = 700;      // milliseconds a clicked hexagon takes to fall in
-const FOCAL = 160;          // perspective of the fall: smaller is stronger
+const PUSH_TIME = 90;       // milliseconds to push a clicked hexagon out
+const GRAVITY = 6500;       // then it drops, CSS pixels per second squared
+const FOCAL = 160;          // perspective of the tipped hexagon: smaller is stronger
 const SEAM = "#e9eff5";
 const BEHIND = "#bcc4d0";   // what the fallen hexagons uncover
 
@@ -193,26 +194,25 @@ function stamp(image, size, x, y, turn = 0) {
   ctx.drawImage(image, -size / 2, -size / 2, size, size);
 }
 
-// The hexagon is pressed in, then tips backwards over its lower corner and
-// sinks away. A canvas has no perspective, so it is drawn in thin slices,
-// each narrower the farther it is from the viewer. The slices are put together
-// opaque and faded afterwards, or their overlaps would show as stripes.
-function drawFalling(cell, progress) {
-  const press = Math.min(progress / .2, 1);
-  const pressed = 1 - (1 - press) * (1 - press);
-  const fall = Math.max((progress - .15) / .85, 0);
-  const angle = fall ** 1.2 * Math.PI * .49;
-  const depth = 14 * pressed + 90 * fall ** 3;
+// The hexagon is pushed out of its place, tipping backwards over its lower
+// corner, and drops off the bottom of the page. A canvas has no perspective, so
+// the tipped hexagon is drawn in thin slices, each narrower the farther it is
+// from the viewer. Returns whether it is still on the page.
+function drawFalling(cell, elapsed) {
+  const push = Math.min(elapsed / PUSH_TIME, 1);
+  const flight = Math.max(elapsed - PUSH_TIME, 0) / 1000;   // seconds in the air
+  const y = cell.y + GRAVITY * flight * flight / 2;
+  if (y - RADIUS > innerHeight) {
+    return false;
+  }
+  const tilt = Math.min(.5 * push + 1.6 * flight, .9);
+  const spin = (cell.sprite - 1.5) * 1.8;   // radians a second, not the same for all
 
-  // Where a row of the flat hexagon, y pixels below its centre, is now seen:
-  // the whole tile shrinks to the centre as it sinks, and its top leans away
-  // towards the lower corner it turns on.
-  const near = FOCAL + depth;
-  const sunk = FOCAL / near;
-  const project = y => {
-    const height = RADIUS - y;
-    const lean = near / (near + height * Math.sin(angle));
-    return { y: sunk * (RADIUS - height * Math.cos(angle) * lean), scale: sunk * lean };
+  // Where a row of the flat hexagon, y pixels below its centre, is now seen.
+  const project = row => {
+    const height = RADIUS - row;
+    const lean = FOCAL / (FOCAL + height * Math.sin(tilt));
+    return { y: RADIUS - height * Math.cos(tilt) * lean, scale: lean };
   };
 
   const paper = stage.getContext("2d");
@@ -230,12 +230,18 @@ function drawFalling(cell, progress) {
   }
   // It turns away from the light: darken what was just drawn, and only that.
   paper.globalCompositeOperation = "source-atop";
-  paper.fillStyle = `rgba(51,70,95,${.17 * fall})`;
+  paper.fillStyle = `rgba(51,70,95,${.22 * tilt})`;
+  paper.fillRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
+  // Next to the logo it starts as faded as it stood and clears as it comes out.
+  paper.fillStyle = `rgba(244,248,251,${cell.veil * (1 - push)})`;
   paper.fillRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
 
-  ctx.globalAlpha = 1 - Math.max((fall - .7) / .3, 0);
-  stamp(stage, SPRITE, cell.x, cell.y);
-  ctx.globalAlpha = 1;
+  ctx.shadowColor = "rgba(30,50,85,.4)";
+  ctx.shadowBlur = 18 * dpr * push;
+  ctx.shadowOffsetY = 9 * dpr * push;
+  stamp(stage, SPRITE * (1 - .1 * push), cell.x + spin * 30 * flight, y, spin * flight);
+  ctx.shadowColor = "transparent";
+  return true;
 }
 
 function frame(milliseconds) {
@@ -254,18 +260,6 @@ function frame(milliseconds) {
   if (fallen.size > 0) {
     for (const cell of standing) {
       stamp(shadow, SHADOW_SPRITE, cell.x, cell.y);
-    }
-  }
-
-  let falling = false;
-  for (const cell of cells) {
-    if (!fallen.has(cell.key)) {
-      continue;
-    }
-    const progress = Math.max((milliseconds - fallen.get(cell.key)) / FALL_TIME, 0);
-    if (progress < 1) {
-      drawFalling(cell, progress);
-      falling = true;
     }
   }
 
@@ -289,6 +283,14 @@ function frame(milliseconds) {
     stamp(veil, SPRITE, cell.x, cell.y);
   }
   ctx.globalAlpha = 1;
+
+  let falling = false;
+  for (const cell of cells) {
+    if (fallen.has(cell.key)) {
+      const elapsed = Math.max(milliseconds - fallen.get(cell.key), 0);
+      falling = drawFalling(cell, elapsed) || falling;
+    }
+  }
 
   // The page is a still picture when nothing moves: no frames until it does.
   running = moving || strength > 0 || falling;
