@@ -59,6 +59,7 @@ const TURN = .035;          // its largest tilt, radians
 const REST_AFTER = 180;     // milliseconds without movement until the cursor is at rest
 const PUSH_TIME = 90;       // milliseconds to push a clicked hexagon out
 const GRAVITY = 6500;       // then it drops, CSS pixels per second squared
+const SEEN_THROUGH = .55;    // how much of it shows through the standing ones
 const FOCAL = 160;          // perspective of the tipped hexagon: smaller is stronger
 const SEAM = "#e9eff5";
 const BEHIND = "#bcc4d0";   // what the fallen hexagons uncover
@@ -71,6 +72,7 @@ const pointer = { x: 0, y: 0, movedAt: -Infinity };
 const fallen = new Map();   // cell key -> time of the click; survives a resize
 let strength = 0;           // how hard the hexagon trembles, 0 to 1
 let running = false;
+let pressedAt = null;       // where the pressed pointer was last seen
 let cells = [];
 let sprites = [];
 let backing;                // the seam-coloured ground under a standing hexagon
@@ -194,10 +196,10 @@ function stamp(image, size, x, y, turn = 0) {
   ctx.drawImage(image, -size / 2, -size / 2, size, size);
 }
 
-// The hexagon is pushed out of its place, tipping backwards over its lower
-// corner, and drops off the bottom of the page. A canvas has no perspective, so
-// the tipped hexagon is drawn in thin slices, each narrower the farther it is
-// from the viewer. Returns whether it is still on the page.
+// The hexagon is pushed out of its place backwards, tips away and drops behind
+// the others, getting smaller as it goes. A canvas has no perspective, so the
+// tipped hexagon is drawn in thin slices, each narrower the farther it is from
+// the viewer. Returns whether it is still on the page.
 function drawFalling(cell, elapsed) {
   const push = Math.min(elapsed / PUSH_TIME, 1);
   const flight = Math.max(elapsed - PUSH_TIME, 0) / 1000;   // seconds in the air
@@ -205,8 +207,9 @@ function drawFalling(cell, elapsed) {
   if (y - RADIUS > innerHeight) {
     return false;
   }
-  const tilt = Math.min(.5 * push + 1.6 * flight, .9);
-  const spin = (cell.sprite - 1.5) * 1.8;   // radians a second, not the same for all
+  const tilt = Math.min(.5 * push + 1.8 * flight, .95);
+  const size = (1 - .12 * push) / (1 + .7 * flight);       // smaller: farther
+  const spin = (cell.sprite - 1.5) * .9;    // radians a second, not the same for all
 
   // Where a row of the flat hexagon, y pixels below its centre, is now seen.
   const project = row => {
@@ -230,18 +233,28 @@ function drawFalling(cell, elapsed) {
   }
   // It turns away from the light: darken what was just drawn, and only that.
   paper.globalCompositeOperation = "source-atop";
-  paper.fillStyle = `rgba(51,70,95,${.22 * tilt})`;
+  paper.fillStyle = `rgba(51,70,95,${.24 * tilt + Math.min(.5 * flight, .2)})`;
   paper.fillRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
   // Next to the logo it starts as faded as it stood and clears as it comes out.
   paper.fillStyle = `rgba(244,248,251,${cell.veil * (1 - push)})`;
   paper.fillRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
 
-  ctx.shadowColor = "rgba(30,50,85,.4)";
-  ctx.shadowBlur = 18 * dpr * push;
-  ctx.shadowOffsetY = 9 * dpr * push;
-  stamp(stage, SPRITE * (1 - .1 * push), cell.x + spin * 30 * flight, y, spin * flight);
-  ctx.shadowColor = "transparent";
+  stamp(stage, SPRITE * size, cell.x + spin * 30 * flight, y, spin * flight);
   return true;
+}
+
+// Returns whether any of them is still on the page.
+function drawAllFalling(milliseconds, alpha) {
+  let falling = false;
+  ctx.globalAlpha = alpha;
+  for (const cell of cells) {
+    if (fallen.has(cell.key)) {
+      const elapsed = Math.max(milliseconds - fallen.get(cell.key), 0);
+      falling = drawFalling(cell, elapsed) || falling;
+    }
+  }
+  ctx.globalAlpha = 1;
+  return falling;
 }
 
 function frame(milliseconds) {
@@ -256,6 +269,8 @@ function frame(milliseconds) {
   ctx.fillStyle = BEHIND;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+  // Falling ones are behind the wall: its shadow and tiles are drawn over them.
+  const falling = drawAllFalling(milliseconds, 1);
   const standing = cells.filter(cell => !fallen.has(cell.key));
   if (fallen.size > 0) {
     for (const cell of standing) {
@@ -284,13 +299,8 @@ function frame(milliseconds) {
   }
   ctx.globalAlpha = 1;
 
-  let falling = false;
-  for (const cell of cells) {
-    if (fallen.has(cell.key)) {
-      const elapsed = Math.max(milliseconds - fallen.get(cell.key), 0);
-      falling = drawFalling(cell, elapsed) || falling;
-    }
-  }
+  // A dim trace through the white tiles, to follow them to the bottom.
+  drawAllFalling(milliseconds, SEEN_THROUGH);
 
   // The page is a still picture when nothing moves: no frames until it does.
   running = moving || strength > 0 || falling;
@@ -306,21 +316,49 @@ function wake() {
   }
 }
 
-addEventListener("pointermove", event => {
-  pointer.x = event.clientX;
-  pointer.y = event.clientY;
-  pointer.movedAt = performance.now();
-  wake();
-});
-addEventListener("click", event => {
-  const cell = cellUnder(event.clientX, event.clientY);
+function drop(x, y) {
+  const cell = cellUnder(x, y);
   if (cell === null || fallen.has(cell.key)) {
     return;
   }
   // With reduced motion the hexagon is simply gone, without the fall.
   fallen.set(cell.key, calm.matches ? -Infinity : performance.now());
+}
+
+// A quick pointer jumps over hexagons between two events: walk the whole way.
+function dropAlong(from, to) {
+  const steps = Math.ceil(Math.hypot(to.x - from.x, to.y - from.y) / (RADIUS / 2));
+  for (let step = 1; step <= steps; step++) {
+    const part = step / steps;
+    drop(from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part);
+  }
+}
+
+addEventListener("pointerdown", event => {
+  if (event.button !== 0) {
+    return;
+  }
+  pressedAt = { x: event.clientX, y: event.clientY };
+  drop(pressedAt.x, pressedAt.y);
   wake();
 });
+addEventListener("pointermove", event => {
+  pointer.x = event.clientX;
+  pointer.y = event.clientY;
+  pointer.movedAt = performance.now();
+  // Dragged with the button held, the hexagons fall one after another.
+  if (pressedAt !== null && event.buttons % 2 === 1) {
+    const to = { x: event.clientX, y: event.clientY };
+    dropAlong(pressedAt, to);
+    pressedAt = to;
+  }
+  wake();
+});
+for (const released of ["pointerup", "pointercancel"]) {
+  addEventListener(released, () => {
+    pressedAt = null;
+  });
+}
 addEventListener("resize", build);
 
 build();
