@@ -11,10 +11,9 @@
 html, body { margin: 0; height: 100%; overflow: hidden; background: #f4f8fb; color-scheme: light; }
 /* A finger dragged over the page moves the light instead of scrolling. */
 body { touch-action: none; user-select: none; -webkit-user-select: none; }
-canvas, .shade, main { position: fixed; inset: 0; }
-canvas { width: 100%; height: 100%; display: block; }
-.shade, main { pointer-events: none; }
-.shade { background: radial-gradient(ellipse 34% 46% at 50% 50%, rgba(244,248,251,.92) 0, rgba(244,248,251,.66) 55%, rgba(244,248,251,0) 100%); }
+canvas, main { position: fixed; inset: 0; }
+canvas { width: 100%; height: 100%; display: block; cursor: pointer; }
+main { pointer-events: none; }
 main { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; }
 .logo { width: min(280px, 58vw, 38vh); height: auto; filter: drop-shadow(0 10px 26px rgba(20,60,110,.14)); }
 h1 { margin: 0; width: min(400px, 78vw); }
@@ -23,7 +22,6 @@ h1 svg { display: block; width: 100%; height: auto; }
 </head>
 <body>
 <canvas aria-hidden="true"></canvas>
-<div class="shade"></div>
 <main>
   <img class="logo" src="logo.webp" width="658" height="518" alt="">
   <h1>
@@ -53,21 +51,31 @@ h1 svg { display: block; width: 100%; height: auto; }
 "use strict";
 
 const RADIUS = 44;          // hexagon, centre to corner, CSS pixels
-const GAP = 1.5;            // dark seam between neighbours
+const GAP = 1.5;            // seam between neighbours
 const SPRITE = RADIUS * 2 + 4;
+const SHADOW_SPRITE = RADIUS * 2 + 48;
 const SHAKE = 1.4;          // largest shift of the trembling hexagon
 const TURN = .035;          // its largest tilt, radians
 const REST_AFTER = 180;     // milliseconds without movement until the cursor is at rest
+const FALL_TIME = 700;      // milliseconds a clicked hexagon takes to fall in
+const FOCAL = 160;          // perspective of the fall: smaller is stronger
+const SEAM = "#e9eff5";
+const BEHIND = "#bcc4d0";   // what the fallen hexagons uncover
 
 const canvas = document.querySelector("canvas");
 const ctx = canvas.getContext("2d");
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 const pointer = { x: 0, y: 0, movedAt: -Infinity };
+const fallen = new Map();   // cell key -> time of the click; survives a resize
 let strength = 0;           // how hard the hexagon trembles, 0 to 1
 let running = false;
 let cells = [];
 let sprites = [];
+let backing;                // the seam-coloured ground under a standing hexagon
+let shadow;                 // the same ground casting its shadow into a hole
+let veil;                   // fades the hexagons around the logo
+let stage;                  // a falling hexagon is put together here
 let dpr = 1;
 
 function corner(index, radius) {
@@ -83,39 +91,67 @@ function trace(context, radius, indexes) {
   }
 }
 
-// A hexagon is painted once into its own picture and then only copied:
+// Each shape is painted once into its own picture and then only copied:
 // gradients for every cell in every frame would be too slow.
-function sprite(top) {
-  const picture = document.createElement("canvas");
-  picture.width = picture.height = Math.ceil(SPRITE * dpr);
-  const context = picture.getContext("2d");
+function picture(size, paint) {
+  const element = document.createElement("canvas");
+  element.width = element.height = Math.ceil(size * dpr);
+  const context = element.getContext("2d");
   context.scale(dpr, dpr);
-  context.translate(SPRITE / 2, SPRITE / 2);
-  const r = RADIUS - GAP;
+  context.translate(size / 2, size / 2);
+  paint(context);
+  return element;
+}
 
-  const body = context.createLinearGradient(-r * .7, -r, r * .7, r);
-  body.addColorStop(0, top);
-  body.addColorStop(1, "#f1f6fa");
-  trace(context, r, [0, 1, 2, 3, 4, 5]);
+function fillHexagon(context, radius, style) {
+  trace(context, radius, [0, 1, 2, 3, 4, 5]);
   context.closePath();
-  context.fillStyle = body;
+  context.fillStyle = style;
   context.fill();
+}
 
-  context.lineWidth = 1;
-  context.strokeStyle = "rgba(255,255,255,.95)";
-  trace(context, r - .5, [4, 5, 0, 1]);
-  context.stroke();
-  context.strokeStyle = "rgba(30,70,120,.06)";
-  trace(context, r - .5, [1, 2, 3, 4]);
-  context.stroke();
-  return picture;
+function tile(top) {
+  return picture(SPRITE, context => {
+    const r = RADIUS - GAP;
+    const body = context.createLinearGradient(-r * .7, -r, r * .7, r);
+    body.addColorStop(0, top);
+    body.addColorStop(1, "#f1f6fa");
+    fillHexagon(context, r, body);
+
+    context.lineWidth = 1;
+    context.strokeStyle = "rgba(255,255,255,.95)";
+    trace(context, r - .5, [4, 5, 0, 1]);
+    context.stroke();
+    context.strokeStyle = "rgba(30,70,120,.06)";
+    trace(context, r - .5, [1, 2, 3, 4]);
+    context.stroke();
+  });
+}
+
+// The stronger the closer to the middle of the page, where the logo stands.
+function veilAt(x, y) {
+  const away = Math.hypot((x - innerWidth / 2) / (.34 * innerWidth), (y - innerHeight / 2) / (.46 * innerHeight));
+  if (away < .55) {
+    return .92 - .26 * away / .55;
+  }
+  return Math.max(.66 * (1 - away) / .45, 0);
 }
 
 function build() {
   dpr = Math.min(devicePixelRatio || 1, 2);
   canvas.width = Math.round(innerWidth * dpr);
   canvas.height = Math.round(innerHeight * dpr);
-  sprites = ["#ffffff", "#fcfdfe", "#f9fbfd", "#fdfeff"].map(sprite);
+  sprites = ["#ffffff", "#fcfdfe", "#f9fbfd", "#fdfeff"].map(tile);
+  backing = picture(SPRITE, context => fillHexagon(context, RADIUS + .75, SEAM));
+  veil = picture(SPRITE, context => fillHexagon(context, RADIUS, "#f4f8fb"));
+  stage = picture(SPRITE, () => {});
+  shadow = picture(SHADOW_SPRITE, context => {
+    // Canvas shadows ignore the scale, so they are given in device pixels.
+    context.shadowColor = "rgba(30,50,85,.42)";
+    context.shadowBlur = 16 * dpr;
+    context.shadowOffsetY = 6 * dpr;
+    fillHexagon(context, RADIUS, SEAM);
+  });
 
   cells = [];
   const stepX = Math.sqrt(3) * RADIUS;
@@ -123,10 +159,14 @@ function build() {
   for (let row = 0; row * stepY < innerHeight + RADIUS; row++) {
     const shift = row % 2 === 0 ? 0 : stepX / 2;
     for (let column = 0; column * stepX - shift < innerWidth + stepX; column++) {
+      const x = column * stepX - shift;
+      const y = row * stepY;
       cells.push({
-        x: column * stepX - shift,
-        y: row * stepY,
-        sprite: Math.floor(Math.random() * sprites.length),
+        key: `${row}:${column}`,
+        x,
+        y,
+        veil: veilAt(x, y),
+        sprite: (row * 7 + column * 3) % sprites.length,
       });
     }
   }
@@ -147,6 +187,57 @@ function cellUnder(x, y) {
   return nearest;
 }
 
+function stamp(image, size, x, y, turn = 0) {
+  ctx.setTransform(dpr, 0, 0, dpr, x * dpr, y * dpr);
+  ctx.rotate(turn);
+  ctx.drawImage(image, -size / 2, -size / 2, size, size);
+}
+
+// The hexagon is pressed in, then tips backwards over its lower corner and
+// sinks away. A canvas has no perspective, so it is drawn in thin slices,
+// each narrower the farther it is from the viewer. The slices are put together
+// opaque and faded afterwards, or their overlaps would show as stripes.
+function drawFalling(cell, progress) {
+  const press = Math.min(progress / .2, 1);
+  const pressed = 1 - (1 - press) * (1 - press);
+  const fall = Math.max((progress - .15) / .85, 0);
+  const angle = fall ** 1.2 * Math.PI * .49;
+  const depth = 14 * pressed + 90 * fall ** 3;
+
+  // Where a row of the flat hexagon, y pixels below its centre, is now seen:
+  // the whole tile shrinks to the centre as it sinks, and its top leans away
+  // towards the lower corner it turns on.
+  const near = FOCAL + depth;
+  const sunk = FOCAL / near;
+  const project = y => {
+    const height = RADIUS - y;
+    const lean = near / (near + height * Math.sin(angle));
+    return { y: sunk * (RADIUS - height * Math.cos(angle) * lean), scale: sunk * lean };
+  };
+
+  const paper = stage.getContext("2d");
+  const image = sprites[cell.sprite];
+  const slices = 24;
+  const slice = SPRITE / slices;
+  paper.clearRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
+  paper.globalCompositeOperation = "source-over";
+  for (let index = 0; index < slices; index++) {
+    const top = project(index * slice - SPRITE / 2);
+    const bottom = project((index + 1) * slice - SPRITE / 2);
+    const width = SPRITE * (top.scale + bottom.scale) / 2;
+    paper.drawImage(image, 0, index * slice * dpr, image.width, slice * dpr,
+      -width / 2, top.y, width, bottom.y - top.y + .5);
+  }
+  // It turns away from the light: darken what was just drawn, and only that.
+  paper.globalCompositeOperation = "source-atop";
+  paper.fillStyle = `rgba(51,70,95,${.17 * fall})`;
+  paper.fillRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
+
+  ctx.globalAlpha = 1 - Math.max((fall - .7) / .3, 0);
+  stamp(stage, SPRITE, cell.x, cell.y);
+  ctx.globalAlpha = 1;
+}
+
 function frame(milliseconds) {
   const time = milliseconds / 1000;
   const moving = milliseconds - pointer.movedAt < REST_AFTER && !calm.matches;
@@ -156,11 +247,33 @@ function frame(milliseconds) {
   }
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = "#e9eff5";
+  ctx.fillStyle = BEHIND;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  const hovered = cellUnder(pointer.x, pointer.y);
+  const standing = cells.filter(cell => !fallen.has(cell.key));
+  if (fallen.size > 0) {
+    for (const cell of standing) {
+      stamp(shadow, SHADOW_SPRITE, cell.x, cell.y);
+    }
+  }
+
+  let falling = false;
   for (const cell of cells) {
+    if (!fallen.has(cell.key)) {
+      continue;
+    }
+    const progress = Math.max((milliseconds - fallen.get(cell.key)) / FALL_TIME, 0);
+    if (progress < 1) {
+      drawFalling(cell, progress);
+      falling = true;
+    }
+  }
+
+  for (const cell of standing) {
+    stamp(backing, SPRITE, cell.x, cell.y);
+  }
+  const hovered = cellUnder(pointer.x, pointer.y);
+  for (const cell of standing) {
     let shiftX = 0;
     let shiftY = 0;
     let turn = 0;
@@ -169,13 +282,16 @@ function frame(milliseconds) {
       shiftY = Math.cos(time * 37) * SHAKE * strength;
       turn = Math.sin(time * 31) * TURN * strength;
     }
-    ctx.setTransform(dpr, 0, 0, dpr, (cell.x + shiftX) * dpr, (cell.y + shiftY) * dpr);
-    ctx.rotate(turn);
-    ctx.drawImage(sprites[cell.sprite], -SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
+    stamp(sprites[cell.sprite], SPRITE, cell.x + shiftX, cell.y + shiftY, turn);
   }
+  for (const cell of standing) {
+    ctx.globalAlpha = cell.veil;
+    stamp(veil, SPRITE, cell.x, cell.y);
+  }
+  ctx.globalAlpha = 1;
 
-  // The page is a still picture when nothing trembles: no frames until it does.
-  running = moving || strength > 0;
+  // The page is a still picture when nothing moves: no frames until it does.
+  running = moving || strength > 0 || falling;
   if (running) {
     requestAnimationFrame(frame);
   }
@@ -192,6 +308,15 @@ addEventListener("pointermove", event => {
   pointer.x = event.clientX;
   pointer.y = event.clientY;
   pointer.movedAt = performance.now();
+  wake();
+});
+addEventListener("click", event => {
+  const cell = cellUnder(event.clientX, event.clientY);
+  if (cell === null || fallen.has(cell.key)) {
+    return;
+  }
+  // With reduced motion the hexagon is simply gone, without the fall.
+  fallen.set(cell.key, calm.matches ? -Infinity : performance.now());
   wake();
 });
 addEventListener("resize", build);
