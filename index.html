@@ -57,9 +57,8 @@ const SHADOW_SPRITE = RADIUS * 2 + 48;
 const SHAKE = 1.4;          // largest shift of the trembling hexagon
 const TURN = .035;          // its largest tilt, radians
 const REST_AFTER = 180;     // milliseconds without movement until the cursor is at rest
-const PUSH_TIME = 90;       // milliseconds to push a clicked hexagon out
-const GRAVITY = 6500;       // then it drops, CSS pixels per second squared
-const SEEN_THROUGH = .55;    // how much of it shows through the standing ones
+const PUSH_TIME = 120;      // milliseconds to push a clicked hexagon out
+const GRAVITY = 3000;       // then it drops, CSS pixels per second squared
 const FOCAL = 160;          // perspective of the tipped hexagon: smaller is stronger
 const SEAM = "#e9eff5";
 const BEHIND = "#bcc4d0";   // what the fallen hexagons uncover
@@ -197,18 +196,19 @@ function stamp(image, size, x, y, turn = 0) {
 }
 
 // The hexagon is pushed out of its place backwards, tips away and drops behind
-// the others, getting smaller as it goes. A canvas has no perspective, so the
+// the others, so it is seen only through openings. A canvas has no perspective, so the
 // tipped hexagon is drawn in thin slices, each narrower the farther it is from
 // the viewer. Returns whether it is still on the page.
 function drawFalling(cell, elapsed) {
   const push = Math.min(elapsed / PUSH_TIME, 1);
   const flight = Math.max(elapsed - PUSH_TIME, 0) / 1000;   // seconds in the air
-  const y = cell.y + GRAVITY * flight * flight / 2;
+  // Pushed back, it shrinks, and goes on shrinking as it falls farther away.
+  const size = Math.max((1 - .18 * push) / (1 + 2 * flight), .45);
+  const y = cell.y + GRAVITY * flight * flight / 2 * size;
   if (y - RADIUS > innerHeight) {
     return false;
   }
-  const tilt = Math.min(.5 * push + 1.8 * flight, .95);
-  const size = (1 - .12 * push) / (1 + .7 * flight);       // smaller: farther
+  const tilt = Math.min(.5 * push + 1.5 * flight, .8);
   const spin = (cell.sprite - 1.5) * .9;    // radians a second, not the same for all
 
   // Where a row of the flat hexagon, y pixels below its centre, is now seen.
@@ -231,9 +231,9 @@ function drawFalling(cell, elapsed) {
     paper.drawImage(image, 0, index * slice * dpr, image.width, slice * dpr,
       -width / 2, top.y, width, bottom.y - top.y + .5);
   }
-  // It turns away from the light: darken what was just drawn, and only that.
+  // Darker the deeper it is: darken what was just drawn, and only that.
   paper.globalCompositeOperation = "source-atop";
-  paper.fillStyle = `rgba(51,70,95,${.24 * tilt + Math.min(.5 * flight, .2)})`;
+  paper.fillStyle = `rgba(51,70,95,${.6 * (1 - size) + .1 * tilt})`;
   paper.fillRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
   // Next to the logo it starts as faded as it stood and clears as it comes out.
   paper.fillStyle = `rgba(244,248,251,${cell.veil * (1 - push)})`;
@@ -244,16 +244,14 @@ function drawFalling(cell, elapsed) {
 }
 
 // Returns whether any of them is still on the page.
-function drawAllFalling(milliseconds, alpha) {
+function drawAllFalling(milliseconds) {
   let falling = false;
-  ctx.globalAlpha = alpha;
   for (const cell of cells) {
     if (fallen.has(cell.key)) {
       const elapsed = Math.max(milliseconds - fallen.get(cell.key), 0);
       falling = drawFalling(cell, elapsed) || falling;
     }
   }
-  ctx.globalAlpha = 1;
   return falling;
 }
 
@@ -270,7 +268,7 @@ function frame(milliseconds) {
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
   // Falling ones are behind the wall: its shadow and tiles are drawn over them.
-  const falling = drawAllFalling(milliseconds, 1);
+  const falling = drawAllFalling(milliseconds);
   const standing = cells.filter(cell => !fallen.has(cell.key));
   if (fallen.size > 0) {
     for (const cell of standing) {
@@ -298,9 +296,6 @@ function frame(milliseconds) {
     stamp(veil, SPRITE, cell.x, cell.y);
   }
   ctx.globalAlpha = 1;
-
-  // A dim trace through the white tiles, to follow them to the bottom.
-  drawAllFalling(milliseconds, SEEN_THROUGH);
 
   // The page is a still picture when nothing moves: no frames until it does.
   running = moving || strength > 0 || falling;
