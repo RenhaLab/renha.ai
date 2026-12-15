@@ -50,16 +50,16 @@ h1 svg { display: block; width: 100%; height: auto; }
 <script>
 "use strict";
 
-const RADIUS = 44;          // hexagon, centre to corner, CSS pixels
-const GAP = 1.5;            // seam between neighbours
+const RADIUS = 22;          // hexagon, centre to corner, CSS pixels
+const GAP = .8;             // seam between neighbours
 const SPRITE = RADIUS * 2 + 4;
-const SHADOW_SPRITE = RADIUS * 2 + 48;
-const SHAKE = 1.4;          // largest shift of the trembling hexagon
+const SHADOW_SPRITE = RADIUS * 2 + 24;
+const SHAKE = .7;           // largest shift of the trembling hexagon
 const TURN = .035;          // its largest tilt, radians
 const REST_AFTER = 180;     // milliseconds without movement until the cursor is at rest
 const PUSH_TIME = 120;      // milliseconds to push a clicked hexagon out
-const GRAVITY = 3000;       // then it drops, CSS pixels per second squared
-const FOCAL = 320;          // perspective of the tipped hexagon: smaller is stronger
+const GRAVITY = 2000;       // then it drops, CSS pixels per second squared
+const FOCAL = 160;          // perspective of the tipped hexagon: smaller is stronger
 const SEAM = "#e9eff5";
 const BEHIND = "#bcc4d0";   // what the fallen hexagons uncover
 
@@ -120,12 +120,12 @@ function tile(top) {
     body.addColorStop(1, "#f1f6fa");
     fillHexagon(context, r, body);
 
-    context.lineWidth = 1;
+    context.lineWidth = .75;
     context.strokeStyle = "rgba(255,255,255,.95)";
-    trace(context, r - .5, [4, 5, 0, 1]);
+    trace(context, r - .4, [4, 5, 0, 1]);
     context.stroke();
     context.strokeStyle = "rgba(30,70,120,.06)";
-    trace(context, r - .5, [1, 2, 3, 4]);
+    trace(context, r - .4, [1, 2, 3, 4]);
     context.stroke();
   });
 }
@@ -144,14 +144,14 @@ function build() {
   canvas.width = Math.round(innerWidth * dpr);
   canvas.height = Math.round(innerHeight * dpr);
   sprites = ["#ffffff", "#fcfdfe", "#f9fbfd", "#fdfeff"].map(tile);
-  backing = picture(SPRITE, context => fillHexagon(context, RADIUS + .75, SEAM));
+  backing = picture(SPRITE, context => fillHexagon(context, RADIUS + GAP / 2, SEAM));
   veil = picture(SPRITE, context => fillHexagon(context, RADIUS, "#f4f8fb"));
   stage = picture(SPRITE, () => {});
   shadow = picture(SHADOW_SPRITE, context => {
     // Canvas shadows ignore the scale, so they are given in device pixels.
     context.shadowColor = "rgba(30,50,85,.42)";
-    context.shadowBlur = 16 * dpr;
-    context.shadowOffsetY = 6 * dpr;
+    context.shadowBlur = 8 * dpr;
+    context.shadowOffsetY = 3 * dpr;
     fillHexagon(context, RADIUS, SEAM);
   });
 
@@ -239,7 +239,7 @@ function drawFalling(cell, elapsed) {
   paper.fillStyle = `rgba(244,248,251,${cell.veil * (1 - push)})`;
   paper.fillRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
 
-  stamp(stage, SPRITE * size, cell.x + spin * 30 * flight, y, spin * flight);
+  stamp(stage, SPRITE * size, cell.x + spin * RADIUS * .7 * flight, y, spin * flight);
   return true;
 }
 
