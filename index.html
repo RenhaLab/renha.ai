@@ -18,6 +18,8 @@ main { display: flex; flex-direction: column; align-items: center; justify-conte
 .logo { width: min(280px, 58vw, 38vh); height: auto; filter: drop-shadow(0 10px 26px rgba(20,60,110,.14)); }
 h1 { margin: 0; width: min(400px, 78vw); }
 h1 svg { display: block; width: 100%; height: auto; }
+/* Once the logo is painted on the hexagons, the elements only stay for layout and screen readers. */
+.drawn main { opacity: 0; }
 </style>
 </head>
 <body>
@@ -65,6 +67,8 @@ const BEHIND = "#bcc4d0";   // what the fallen hexagons uncover
 
 const canvas = document.querySelector("canvas");
 const ctx = canvas.getContext("2d");
+const logoImage = document.querySelector(".logo");
+const wordmarkSource = document.querySelector("h1 svg");
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
 const pointer = { x: 0, y: 0, movedAt: -Infinity };
@@ -79,6 +83,8 @@ let shadow;                 // the same ground casting its shadow into a hole
 let veil;                   // fades the hexagons around the logo
 let stage;                  // a falling hexagon is put together here
 let dpr = 1;
+let wordmark = null;        // the wordmark as a picture, once it has loaded
+let art = null;             // the logo laid over the hexagons: colour, grey, and what still stands
 
 function corner(index, radius) {
   const angle = Math.PI / 180 * (60 * index - 90);
@@ -139,6 +145,105 @@ function veilAt(x, y) {
   return Math.max(.66 * (1 - away) / .45, 0);
 }
 
+function layer(width, height) {
+  const element = document.createElement("canvas");
+  element.width = Math.ceil(width * dpr);
+  element.height = Math.ceil(height * dpr);
+  element.getContext("2d").scale(dpr, dpr);
+  return element;
+}
+
+// The same shapes in the grey that suits the ground they will lie on.
+function toGrey(element) {
+  const context = element.getContext("2d");
+  const pixels = context.getImageData(0, 0, element.width, element.height);
+  const data = pixels.data;
+  for (let index = 0; index < data.length; index += 4) {
+    const light = .299 * data[index] + .587 * data[index + 1] + .114 * data[index + 2];
+    const tone = 105 + light * .43;
+    data[index] = tone * .94;
+    data[index + 1] = tone * .98;
+    data[index + 2] = tone;
+  }
+  context.putImageData(pixels, 0, 0);
+  return element;
+}
+
+// The logo and the wordmark are painted on the hexagons, not over them: a
+// hexagon takes its own piece down when it falls, and the same picture in grey
+// lies on the ground that it uncovers.
+function makeArt() {
+  const logoBox = logoImage.getBoundingClientRect();
+  const wordBox = wordmarkSource.getBoundingClientRect();
+  const margin = SPRITE + 30;   // for the shadow, and for the hexagons at the edge
+  const x = Math.floor(Math.min(logoBox.left, wordBox.left) - margin);
+  const y = Math.floor(Math.min(logoBox.top, wordBox.top) - margin);
+  const width = Math.ceil(Math.max(logoBox.right, wordBox.right) + margin) - x;
+  const height = Math.ceil(Math.max(logoBox.bottom, wordBox.bottom) + margin) - y;
+
+  const paint = shadowed => {
+    const element = layer(width, height);
+    const context = element.getContext("2d");
+    if (shadowed) {
+      // Canvas shadows ignore the scale, so they are given in device pixels.
+      context.shadowColor = "rgba(20,60,110,.14)";
+      context.shadowBlur = 26 * dpr;
+      context.shadowOffsetY = 10 * dpr;
+    }
+    context.drawImage(logoImage, logoBox.left - x, logoBox.top - y, logoBox.width, logoBox.height);
+    context.shadowColor = "transparent";
+    context.drawImage(wordmark, wordBox.left - x, wordBox.top - y, wordBox.width, wordBox.height);
+    return element;
+  };
+
+  const color = paint(true);
+  const live = layer(width, height);
+  live.getContext("2d").drawImage(color, 0, 0, width, height);
+  return { x, y, width, height, color, grey: toGrey(paint(false)), live };
+}
+
+// A browser that refuses to read the pictures leaves the page as it was.
+function tryArt() {
+  if (wordmark === null) {
+    return null;
+  }
+  try {
+    return makeArt();
+  } catch (error) {
+    console.warn("the logo stays in the page:", error);
+    return null;
+  }
+}
+
+// Rubbed a little wider than the hexagon, or a faint line would be left
+// where two erased hexagons meet.
+function eraseArt(cell) {
+  const context = art.live.getContext("2d");
+  context.setTransform(dpr, 0, 0, dpr, (cell.x - art.x) * dpr, (cell.y - art.y) * dpr);
+  context.globalCompositeOperation = "destination-out";
+  fillHexagon(context, RADIUS + .5, "#000");
+  context.globalCompositeOperation = "source-over";
+}
+
+// What a hexagon takes down with it: its own tile, how faded it stood, and its
+// piece of the logo.
+function faceOf(cell) {
+  return picture(SPRITE, context => {
+    context.drawImage(sprites[cell.sprite], -SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
+    trace(context, RADIUS - GAP, [0, 1, 2, 3, 4, 5]);
+    context.closePath();
+    context.clip();
+    context.globalAlpha = cell.veil;
+    context.drawImage(veil, -SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
+    context.globalAlpha = 1;
+    if (art !== null) {
+      context.drawImage(art.color,
+        (cell.x - SPRITE / 2 - art.x) * dpr, (cell.y - SPRITE / 2 - art.y) * dpr, SPRITE * dpr, SPRITE * dpr,
+        -SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
+    }
+  });
+}
+
 function build() {
   dpr = Math.min(devicePixelRatio || 1, 2);
   canvas.width = Math.round(innerWidth * dpr);
@@ -170,6 +275,16 @@ function build() {
         veil: veilAt(x, y),
         sprite: (row * 7 + column * 3) % sprites.length,
       });
+    }
+  }
+
+  art = tryArt();
+  document.documentElement.classList.toggle("drawn", art !== null);
+  if (art !== null) {
+    for (const cell of cells) {
+      if (fallen.has(cell.key)) {
+        eraseArt(cell);
+      }
     }
   }
   wake();
@@ -206,7 +321,11 @@ function drawFalling(cell, elapsed) {
   const size = Math.max((1 - .06 * push) / (1 + .25 * flight), .85);
   const y = cell.y + GRAVITY * flight * flight / 2;
   if (y - RADIUS > innerHeight) {
+    cell.face = undefined;
     return false;
+  }
+  if (cell.face === undefined) {
+    cell.face = faceOf(cell);
   }
   const tilt = Math.min(.25 * push + .6 * flight, .4);
   const spin = (cell.sprite - 1.5) * .9;    // radians a second, not the same for all
@@ -219,7 +338,7 @@ function drawFalling(cell, elapsed) {
   };
 
   const paper = stage.getContext("2d");
-  const image = sprites[cell.sprite];
+  const image = cell.face;
   const slices = 24;
   const slice = SPRITE / slices;
   paper.clearRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
@@ -234,9 +353,6 @@ function drawFalling(cell, elapsed) {
   // Darker the deeper it is: darken what was just drawn, and only that.
   paper.globalCompositeOperation = "source-atop";
   paper.fillStyle = `rgba(51,70,95,${Math.min(.15 * push + .9 * flight, .38)})`;
-  paper.fillRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
-  // Next to the logo it starts as faded as it stood and clears as it comes out.
-  paper.fillStyle = `rgba(244,248,251,${cell.veil * (1 - push)})`;
   paper.fillRect(-SPRITE / 2, -SPRITE / 2, SPRITE, SPRITE);
 
   stamp(stage, SPRITE * size, cell.x + spin * RADIUS * .7 * flight, y, spin * flight);
@@ -266,6 +382,10 @@ function frame(milliseconds) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = BEHIND;
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (art !== null) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.drawImage(art.grey, art.x, art.y, art.width, art.height);
+  }
 
   // Falling ones are behind the wall: its shadow and tiles are drawn over them.
   const falling = drawAllFalling(milliseconds);
@@ -296,6 +416,10 @@ function frame(milliseconds) {
     stamp(veil, SPRITE, cell.x, cell.y);
   }
   ctx.globalAlpha = 1;
+  if (art !== null) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.drawImage(art.live, art.x, art.y, art.width, art.height);
+  }
 
   // The page is a still picture when nothing moves: no frames until it does.
   running = moving || strength > 0 || falling;
@@ -318,6 +442,9 @@ function drop(x, y) {
   }
   // With reduced motion the hexagon is simply gone, without the fall.
   fallen.set(cell.key, calm.matches ? -Infinity : performance.now());
+  if (art !== null) {
+    eraseArt(cell);
+  }
 }
 
 // A quick pointer jumps over hexagons between two events: walk the whole way.
@@ -356,7 +483,30 @@ for (const released of ["pointerup", "pointercancel"]) {
 }
 addEventListener("resize", build);
 
+function loadWordmark() {
+  const copy = wordmarkSource.cloneNode(true);
+  copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  copy.setAttribute("width", "720");
+  copy.setAttribute("height", "200");
+  const file = new Blob([new XMLSerializer().serializeToString(copy)], { type: "image/svg+xml" });
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = reject;
+    image.src = URL.createObjectURL(file);
+  });
+}
+
+async function loadPictures() {
+  wordmark = await loadWordmark();
+  await logoImage.decode();
+  build();
+}
+
+// The grid appears at once with the logo in the page; the painted logo takes
+// its place when the pictures are ready.
 build();
+loadPictures().catch(error => console.warn("the logo stays in the page:", error));
 </script>
 </body>
 </html>
